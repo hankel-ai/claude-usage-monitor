@@ -108,3 +108,44 @@ optional **OpenRouter spend** bar (account-wide spend + credit balance from open
     thousands of fat rows each poll).
   - Eastern is pinned via `TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time")` (auto EST/EDT),
     not the machine's local zone.
+
+## Notes migrated from the agent memory store (2026-09-16)
+
+Moved here so these facts live with the repo they describe. Some overlap
+with sections above; where they disagree, the section above is newer.
+
+### claude usage monitor openrouter meter
+
+The OpenRouter spend bar in `C:\Users\admin\OneDrive\ClaudeCode\claude-usage-monitor`
+(added 2026-08-31). Three things that cost real time:
+
+- **Management key, not an inference key.** `/api/v1/credits` and `/api/v1/activity` both 403 a
+  normal `sk-or-v1-...` key ("Only management keys can perform this operation"). Created at
+  openrouter.ai → Settings → Management API Keys.
+- **`/activity` returns `"date": "2026-08-31 00:00:00"` — a midnight TIMESTAMP, not a bare date.**
+  `DateOnly.TryParse` rejects the time component and returns false, so a naive parser skips every
+  row and all four windows read **$0.00 while the credit balance looks perfectly fine**. That
+  asymmetry is the tell. Parse with `DateTime.TryParse` + `DateOnly.FromDateTime` as a fallback.
+  7d/30d/MTD are anchored on the Eastern date — see `feedback_date_windows_anchor_eastern_not_utc`.
+- **`/activity` omits the in-progress UTC day** ("last 30 *completed* UTC days" is literal;
+  `?date=<today>` returns HTTP 400). So from 20:00 ET to midnight NO bucket holds tonight's spend,
+  and on the 1st of a month none holds the month's — MTD read $0.00 all day.
+- **`Today` = `/keys` `usage_daily`, `MTD` = `usage_monthly`** (summed across keys; needs the
+  management key). Server-side counters = STATELESS, correct after any downtime. The user's rule:
+  *"you better not have any dependencies on accurate data being based on the app running."*
+  A baseline/delta design gave an exact EASTERN day but degraded whenever the app was off; it was
+  removed. Cost of the trade: these counters are UTC, so the day rolls at 20:00 ET.
+  An exact Eastern day needs `/api/frontend/v1/private/analytics-query` — **cookie-auth, 401s any
+  API key** ("No cookie auth credentials found").
+- **NEVER `total_usage - sum(buckets)`** to infer the current day: it also counts usage older than
+  the 30-day window. Measured live at a $0.18 error ($0.8576 vs true `usage_daily` $0.6751).
+- **`buildandcopy.cmd` has NO `pause`** — do not apply the ai-commit `< nul` habit
+  (`feedback_deploy_cmd_pause` is about a *different* script). Here `< nul` breaks its
+  `timeout /t 1 /nobreak` ("Input redirection is not supported"). It publishes a single-file
+  self-contained exe (slow — minutes, and it retries publish once without `--no-restore`), then
+  `taskkill`s the running exe, copies to `OneDrive\Programs\`, and relaunches. Run it in the
+  background and do NOT pipe it through `tail`/`head` — that buffers all output so it looks hung.
+
+Pure parsing lives in `Services/OpenRouterActivity.cs` (linked into `tests/OpenRouterActivityTests`,
+same arrangement as `BarColorMap`); HTTP lives in `Services/OpenRouterSpendService.cs`; both spend
+services share `Services/SpendServiceBase.cs`.
