@@ -134,6 +134,12 @@ public class LiteLLMSpendService : SpendServiceBase
                 return await FetchGranularEasternAsync(window, key, ct);
 
             var (start, end) = window.ComputeRange();
+            // The aggregate is bucketed by UTC date. From 20:00 Eastern to midnight the current
+            // UTC date is already tomorrow, so an end date of "today (Eastern)" left out every
+            // request since 20:00 and MTD/30d/YTD froze each evening. Extend to the UTC date.
+            var utcToday = DateOnly.FromDateTime(DateTime.UtcNow);
+            if (utcToday > end)
+                end = utcToday;
             var startStr = start.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             var endStr = end.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             var tzOffset = -(int)TimeZoneInfo.Local.GetUtcOffset(DateTime.Now).TotalMinutes;

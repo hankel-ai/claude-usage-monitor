@@ -106,6 +106,9 @@ optional **OpenRouter spend** bar (account-wide spend + credit balance from open
   - **30d / MTD / YTD** → keep `GET /user/daily/activity/aggregated` → `metadata.total_spend` (UTC
     buckets; a few boundary hours are negligible on a monthly/yearly total, and it avoids paginating
     thousands of fat rows each poll).
+  - **`end_date` = max(Eastern today, UTC today)** (fixed 2026-10-14). With end = Eastern today,
+    from 20:00 ET to midnight every new request sat in tomorrow's UTC bucket, so MTD/30d/YTD froze
+    each evening (noticed the night of the litellm-vertex k3s cutover, which was NOT the cause).
   - Eastern is pinned via `TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time")` (auto EST/EDT),
     not the machine's local zone.
 
