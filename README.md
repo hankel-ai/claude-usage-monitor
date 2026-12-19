@@ -9,6 +9,7 @@ A lightweight Windows desktop widget that displays your Claude AI usage as visua
 - **Two usage meters** — 5-hour (green) and 7-day (blue) utilization bars
 - **LiteLLM Vertex spend meter** — optional third bar showing Total Spend from a LiteLLM proxy against a monthly budget; click to cycle the time window (Today / 7d / 30d / MTD / YTD)
 - **OpenRouter spend meter** — optional fourth bar showing account-wide OpenRouter spend against a monthly budget; click to cycle Today / 7d / 30d / MTD / **Bal** (remaining credit balance)
+- **Claude Followup** — optional: runs the work you approve with **Yes** on your phone, see [below](#claude-followup)
 - **Delta highlights** — usage increase since last poll shown as a brighter strip at the end of each bar
 - **Reset timer bars** — optional thin red bars showing time elapsed in each rate limit window
 - **Color thresholds** — bars turn orange at 70% and red at 90%
@@ -171,6 +172,20 @@ Two constraints come straight from the API and cannot be worked around client-si
   properly (`Today` ≤ `7d` ≤ `30d`).
 - **History is capped at 30 days**, which is why there is no YTD stop.
 
+## Claude Followup
+
+Claude Followup is a Claude Code skill: a reminder arrives on your phone, you tap **Yes** on a small web page,
+and a new Claude session on this PC does the work you agreed to earlier. This app is the part that waits for
+the answer.
+
+- **Off by default.** Right-click → **Claude Followup**. The item is grey until the skill is set up on this PC:
+  it needs `%USERPROFILE%\.claude\skills\followup\followup.ps1` and `%USERPROFILE%\.claude\followup\config.json`.
+  The skill and its reply page are not part of this repository.
+- It keeps one connection open to your own [ntfy](https://ntfy.sh) server and hands every answer to the skill's
+  script. The script checks the answer and starts the work.
+- **Nothing is lost while this PC is off.** ntfy keeps the answer, and the app picks it up at the next start.
+- No connection: amber dot on the tray icon and "Followup offline" in its tooltip. The app retries by itself.
+
 ### App settings location
 
 The app stores its own settings (polling interval, window position, always-on-top preference,
@@ -306,6 +321,7 @@ The widget appears as a small floating panel near the bottom-right of your scree
 | **Pause Polling** | Stop API polling. The widget dims with a semi-transparent overlay to indicate it is paused. Unchecking resumes polling. |
 | **Pause LiteLLM Spend** | Stop LiteLLM spend polling only; the Claude meters keep updating |
 | **Pause OpenRouter Spend** | Stop OpenRouter polling only; the other meters keep updating |
+| **Claude Followup** | Run the work you approve with **Yes** on your phone. Off by default; grey until the skill is set up |
 | **Settings...** | Open settings (polling interval, credentials status, startup toggle) |
 | **Refresh Now** | Immediately re-fetch usage data (disabled while paused) |
 | **Exit** | Close the app |

@@ -48,7 +48,7 @@ public abstract class SpendServiceBase : IDisposable
     protected void RaiseError(string message) => SpendError?.Invoke(message);
     protected void RaiseNetworkError() => NetworkError?.Invoke();
 
-    protected static void Log(string message)
+    internal static void Log(string message)
     {
         try
         {

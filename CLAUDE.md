@@ -6,6 +6,8 @@ A lightweight always-on-top Windows desktop widget that shows Claude usage as vi
 an optional **LiteLLM Vertex spend** bar (Total Spend from a self-hosted LiteLLM proxy) and an
 optional **OpenRouter spend** bar (account-wide spend + credit balance from openrouter.ai).
 
+It also runs the PC side of **Claude Followup** (menu item, off by default): see that section.
+
 ## Tech stack
 - **WPF on .NET 8** (`net8.0-windows`), C#, nullable enabled. Also uses WinForms (`NotifyIcon` tray).
 - **No external NuGet packages** — everything is BCL (`System.Net.Http`, `System.Text.Json`).
@@ -17,8 +19,10 @@ optional **OpenRouter spend** bar (account-wide spend + credit balance from open
 - **Build + deploy + relaunch:** `buildandcopy.cmd` — publishes the single-file exe, kills the
   running `ClaudeUsageMonitor.exe`, copies it to `C:\Users\admin\OneDrive\Programs\ClaudeUsageMonitor.exe`,
   and restarts it. **Edit the copies in this repo, never the one in `OneDrive\Programs`.**
-- **Tests:** standalone console project at `tests/BarColorMapTests` (links production sources directly;
-  excluded from the app build via `<Compile Remove="tests\**\*.cs" />`).
+- **Tests:** standalone console projects `tests/BarColorMapTests`, `tests/OpenRouterActivityTests` and
+  `tests/FollowupTests` (link production sources directly; excluded from the app build via
+  `<Compile Remove="tests\**\*.cs" />`). Run one: `build.cmd run --project tests\FollowupTests`.
+- **Never start the built exe to test something.** It replaces the running widget and rewrites the Run key.
 
 ## Structure
 - `MainWindow.xaml(.cs)` — the widget UI, all bars, tray icon, drag/zoom, context menu, polling wiring.
@@ -34,7 +38,50 @@ optional **OpenRouter spend** bar (account-wide spend + credit balance from open
   `OpenRouterWindow` enum and the `OpenRouterSnapshot` record.
 - `Services/AppSettingsService.cs` — `settings.json` load/save in `%APPDATA%\ClaudeUsageMonitor`,
   reads the Claude OAuth token from `~/.claude/.credentials.json`, HKCU Run key for startup.
+- `Services/FollowupListener.cs` — Claude Followup: waits for answers and runs the skill's script.
+  `Services/FollowupProtocol.cs` — its parts without network or files (config, stream line, URL, retry delay).
 - `Services/BarColorMap.cs` — reset-timer color ramp. `Models/UsageData.cs` — usage DTO + tooltips.
+
+## Claude Followup
+
+A reminder on the phone; Yes starts a new Claude session on this PC, which does the agreed work. This app
+receives the answer, because it is always running and starts at logon.
+
+```
+create:   Claude session -> followup skill -> ntfy (holds the reminder until it is due)
+remind:   ntfy -> iPhone push -> tap -> reply page
+answer:   reply page -> ntfy -> THIS APP -> followup skill -> herdr-cc -> new Claude session
+result:   new Claude session -> followup skill -> ntfy -> reply page + iPhone push
+```
+
+| Piece | Where |
+|---|---|
+| Skill `followup` | `%USERPROFILE%\.claude\skills\followup\`, repo copy `ClaudeCode\ai-toolkit\skills\followup\` |
+| Token, briefs, states | `%USERPROFILE%\.claude\followup\` |
+| Listener | this app: `Services/FollowupListener.cs`, menu item **Claude Followup** |
+| Reply page and setup script | `ClaudeCode\helm-charts\followup` |
+| ntfy | `ClaudeCode\helm-charts\ntfy` |
+| herdr launcher | `ClaudeCode\herdr-launchers` (`herdr-cc`) |
+
+- **This piece needs:** ntfy; from the skill's files `config.json` (only `ntfyUrl`, `replyTopic`, `token`) and
+  `followup.ps1`. Without both, the menu item is grey.
+- **Needs this piece:** the skill. Nothing else receives answers, so with this app closed or the item unticked a
+  Yes waits. ntfy keeps it for 7 days.
+- **What must match:** the command `followup.ps1 answer` with one message on standard input (UTF-8, no BOM), and
+  those three keys. Master list for all pieces: `CLAUDE.md` of the skill. Change it there too.
+- **This repo is public:** no host names, topics or tokens in code, tests or docs. They come from `config.json`.
+
+How the listener works, and what to keep:
+
+- One open connection that waits. **Never poll:** ntfy limits requests per address.
+- **Keeps no state.** Each start reads every answer ntfy still has; the script ignores those it already handled.
+  After a dropped connection it goes on after the last handled message.
+- ntfy now and then refuses a valid token, so a refusal is retried like any other failure (5, 10, 20, 40, 60 s).
+- The message goes to the script unread. All checks (code, time, unchanged brief) are in the script.
+- The listener does not wait for the end of the script's output: a herdr that the script starts keeps the pipes
+  open. A script that hangs is stopped after 5 minutes.
+- `PSModulePath` is removed for the script: the value of PowerShell 7 breaks Windows PowerShell.
+- Offline shows as the amber tray dot and "Followup offline" in the tray text. Log lines start with `Followup:`.
 
 ## Conventions / gotchas
 - **Meters are percentages (0–100)**; the spend meter is a dollar figure rendered as a bar against a
@@ -92,7 +139,7 @@ optional **OpenRouter spend** bar (account-wide spend + credit balance from open
     every other bar. `total_credits <= 0` (pay-as-you-go) falls back to showing lifetime usage flat.
   - Requests use **absolute** URLs: `SpendServiceBase.EnsureHttpClient` trims the trailing slash off
     the base address, which would make a relative `credits` resolve against `/api/` and lose `/v1`.
-- All three API services log to the shared `%APPDATA%\ClaudeUsageMonitor\log.txt` (auto-truncated at 1 MB).
+- All three API services and the Followup listener log to the shared `%APPDATA%\ClaudeUsageMonitor\log.txt` (auto-truncated at 1 MB).
 - The LiteLLM key is stored in plaintext in `settings.json` (home-lab, single-user). Read via
   `PasswordBox.Password` in the settings dialog (WPF `PasswordBox` can't be data-bound).
 - **Spend / timezone (hybrid, Eastern day boundaries):** LiteLLM's daily-activity tables are

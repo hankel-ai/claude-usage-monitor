@@ -33,6 +33,10 @@ public class AppSettingsData
     public int OpenRouterPollingIntervalSeconds { get; set; } = 300;
     public bool OpenRouterSpendPaused { get; set; }
 
+    // --- Claude Followup ---
+    // Off by default: it starts programs on this PC when an answer comes in. See FollowupListener.
+    public bool ClaudeFollowup { get; set; }
+
     // Markers for the start of the current Eastern day and month, so Today and MTD can be read as
     // live deltas of total_usage. /activity omits the in-progress UTC day (and therefore holds
     // nothing at all for a new month until its first UTC day completes), so this is the only way

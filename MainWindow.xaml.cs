@@ -31,6 +31,8 @@ public partial class MainWindow : Window
     private readonly ClaudeApiService _apiService;
     private readonly LiteLLMSpendService _spendService;
     private readonly OpenRouterSpendService _openRouterService;
+    private readonly FollowupListener _followupListener;
+    private bool _followupOffline;
     private DispatcherTimer? _localTimer;
 
     // Pause state — any true flag suppresses polling
@@ -122,6 +124,16 @@ public partial class MainWindow : Window
         _openRouterService.SpendError += OnOpenRouterError;
         _openRouterService.NetworkError += OnOpenRouterNetworkError;
 
+        // Claude Followup: both files belong to the followup skill of Claude Code
+        var claudeDir = System.IO.Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude");
+        ClaudeFollowupMenuItem.IsChecked = settings.ClaudeFollowup;
+        _followupListener = new FollowupListener(
+            System.IO.Path.Combine(claudeDir, "followup", "config.json"),
+            System.IO.Path.Combine(claudeDir, "skills", "followup", "followup.ps1"),
+            SpendServiceBase.Log);
+        _followupListener.ConnectionChanged += OnFollowupConnectionChanged;
+
         FiveHourTrack.SizeChanged += (_, _) => UpdateAllBars();
         SevenDayTrack.SizeChanged += (_, _) => UpdateAllBars();
         FiveHourTimerTrack.SizeChanged += (_, _) => UpdateTimerBars();
@@ -156,6 +168,8 @@ public partial class MainWindow : Window
         // Likewise, the OpenRouter bar needs a management key before it appears.
         ApplyOpenRouterState();
         OpenRouterPausedOverlay.Visibility = _openRouterPaused ? Visibility.Visible : Visibility.Collapsed;
+
+        ApplyFollowupState();
     }
 
     private void ShowStatus(string? message)
@@ -746,6 +760,42 @@ public partial class MainWindow : Window
         OpenRouterPausedOverlay.Visibility = _openRouterPaused ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    // --- Claude Followup ---
+
+    private void ContextMenu_Opened(object sender, RoutedEventArgs e)
+    {
+        // Checked here and not once at startup, so setting up the skill needs no restart.
+        var isSetUp = _followupListener.IsSetUp;
+        ClaudeFollowupMenuItem.IsEnabled = isSetUp || ClaudeFollowupMenuItem.IsChecked;
+        ClaudeFollowupMenuItem.ToolTip = isSetUp
+            ? "Run the work you approve with Yes on your phone"
+            : "Not set up: see the followup skill's README";
+    }
+
+    private void ClaudeFollowup_Click(object sender, RoutedEventArgs e)
+    {
+        AppSettingsService.Current.ClaudeFollowup = ClaudeFollowupMenuItem.IsChecked;
+        AppSettingsService.Save();
+        ApplyFollowupState();
+    }
+
+    private void ApplyFollowupState()
+    {
+        if (AppSettingsService.Current.ClaudeFollowup) _followupListener.Start();
+        else _followupListener.Stop();
+        _followupOffline = false;
+        UpdateTrayIcon();
+    }
+
+    private void OnFollowupConnectionChanged(bool connected)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            _followupOffline = !connected && AppSettingsService.Current.ClaudeFollowup;
+            UpdateTrayIcon();
+        });
+    }
+
     private static readonly Brush DragBorderBrush = new SolidColorBrush(Color.FromArgb(0xCC, 0x44, 0x88, 0xFF));
     private static readonly Brush NormalBorderBrush = new SolidColorBrush(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF));
 
@@ -1030,6 +1080,7 @@ public partial class MainWindow : Window
                 _apiService.Dispose();
                 _spendService.Dispose();
                 _openRouterService.Dispose();
+                _followupListener.Stop();
                 Application.Current.Shutdown();
             });
             _trayIcon.ContextMenuStrip = trayMenu;
@@ -1101,10 +1152,11 @@ public partial class MainWindow : Window
             g.FillRectangle(brush, rightX, barBottom - timerFillH, barWidth, timerFillH);
         }
 
-        // Amber dot in top-right corner when either spend source has a network error
-        // (and isn't paused). One dot covers both — the tooltip names which.
+        // Amber dot in top-right corner when a spend source has a network error (and isn't
+        // paused) or Claude Followup is offline. One dot covers all — the tooltip names which.
         if ((_spendNetworkError && !_spendPaused && _showSpend) ||
-            (_openRouterNetworkError && !_openRouterPaused && _showOpenRouter))
+            (_openRouterNetworkError && !_openRouterPaused && _showOpenRouter) ||
+            _followupOffline)
         {
             var amber = Drawing.Color.FromArgb(255, 183, 77);
             using var brush = new Drawing.SolidBrush(amber);
@@ -1127,7 +1179,9 @@ public partial class MainWindow : Window
             tip += " | LiteLLM offline";
         if (_openRouterNetworkError && !_openRouterPaused && _showOpenRouter)
             tip += " | OpenRouter offline";
-        // NotifyIcon.Text throws above 63 chars; both offline suffixes can overshoot.
+        if (_followupOffline)
+            tip += " | Followup offline";
+        // NotifyIcon.Text throws above 63 chars; the offline suffixes can overshoot.
         if (tip.Length > 63) tip = tip.Substring(0, 63);
         _trayIcon.Text = tip;
     }
@@ -1148,6 +1202,7 @@ public partial class MainWindow : Window
         _apiService.Dispose();
         _spendService.Dispose();
         _openRouterService.Dispose();
+        _followupListener.Stop();
         Application.Current.Shutdown();
     }
 
@@ -1258,6 +1313,7 @@ public partial class MainWindow : Window
         _apiService.Dispose();
         _spendService.Dispose();
         _openRouterService.Dispose();
+        _followupListener.Stop();
         base.OnClosed(e);
 
         // Safety net: force-kill the process so stale threadpool work
